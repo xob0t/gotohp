@@ -10,9 +10,9 @@ import (
 
 	"app/core"
 
-	"github.com/charmbracelet/bubbles/progress"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/progress"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 )
 
@@ -123,7 +123,7 @@ type uploadSummary struct {
 
 func initialModel() uploadModel {
 	return uploadModel{
-		progress:     progress.New(progress.WithDefaultGradient()),
+		progress:     progress.New(progress.WithDefaultBlend()),
 		currentFiles: make(map[int]string),
 		workers:      make(map[int]string),
 		results:      []uploadResult{},
@@ -140,7 +140,7 @@ func (m uploadModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
-		m.progress.Width = msg.Width - 4
+		m.progress.SetWidth(msg.Width - 4)
 		return m, nil
 
 	case uploadStartMsg:
@@ -208,7 +208,7 @@ func (m uploadModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.albumError = msg.error
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.quitting = true
 			return m, tea.Quit
@@ -218,9 +218,9 @@ func (m uploadModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m uploadModel) View() string {
+func (m uploadModel) View() tea.View {
 	if m.quitting {
-		return ""
+		return tea.NewView("")
 	}
 
 	var b strings.Builder
@@ -281,7 +281,7 @@ func (m uploadModel) View() string {
 
 	b.WriteString("\n\nPress Ctrl+C to cancel\n")
 
-	return b.String()
+	return tea.NewView(b.String())
 }
 
 // parseLogLevel converts a string log level to slog.Level
