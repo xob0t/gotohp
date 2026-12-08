@@ -67,3 +67,57 @@ func TestClassifyUploadWorkPairsMP4MotionComponent(t *testing.T) {
 		t.Fatalf("plain MP4 without Live Photo metadata should upload as a single file: %+v", work[1])
 	}
 }
+
+type recordingLivePhotoMetadataReader struct {
+	stubLivePhotoMetadataReader
+	videoReads []string
+}
+
+func (reader *recordingLivePhotoMetadataReader) VideoLivePhotoMetadata(path string) (LivePhotoMetadata, error) {
+	reader.videoReads = append(reader.videoReads, path)
+	return reader.stubLivePhotoMetadataReader.VideoLivePhotoMetadata(path)
+}
+
+func TestClassifyUploadWorkFilenameModeOnlyProbesVideosWithMatchingStill(t *testing.T) {
+	reader := &recordingLivePhotoMetadataReader{
+		stubLivePhotoMetadataReader: stubLivePhotoMetadataReader{
+			videos: map[string]LivePhotoMetadata{
+				"IMG_0002.mp4": {HasStillImageTime: true},
+			},
+		},
+	}
+
+	work, warnings := ClassifyUploadWork(
+		[]string{"clip.mp4", "IMG_0001.jpg", "IMG_0001.mp4", "IMG_0002.jpg", "IMG_0002.mp4"},
+		LivePhotoClassificationOptions{Enabled: true, IgnoreAppleMetadata: true},
+		reader,
+	)
+
+	if len(reader.videoReads) != 2 || reader.videoReads[0] != "IMG_0001.mp4" || reader.videoReads[1] != "IMG_0002.mp4" {
+		t.Fatalf("probed videos %v, want only the two with a same-stem still", reader.videoReads)
+	}
+	if len(warnings) != 1 || warnings[0].Code != "missing-still-image-time" || warnings[0].Paths[0] != "IMG_0001.mp4" {
+		t.Fatalf("want one missing-still-image-time warning for IMG_0001.mp4, got %+v", warnings)
+	}
+	if warnings[0].Message != "video matches a photo by filename but has no Live Photo still-image-time marker" {
+		t.Fatalf("filename-mode warning should not claim a content identifier: %q", warnings[0].Message)
+	}
+
+	kinds := make([]string, 0, len(work))
+	for _, item := range work {
+		if item.Kind == UploadWorkLivePhoto {
+			kinds = append(kinds, "live:"+item.LivePhoto.PhotoPath+"+"+item.LivePhoto.VideoPath)
+		} else {
+			kinds = append(kinds, "single:"+item.Single.Path)
+		}
+	}
+	want := []string{"single:clip.mp4", "single:IMG_0001.jpg", "single:IMG_0001.mp4", "live:IMG_0002.jpg+IMG_0002.mp4"}
+	if len(kinds) != len(want) {
+		t.Fatalf("work = %v, want %v", kinds, want)
+	}
+	for index := range want {
+		if kinds[index] != want[index] {
+			t.Fatalf("work = %v, want %v", kinds, want)
+		}
+	}
+}
