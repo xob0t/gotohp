@@ -45,7 +45,12 @@ For development, `nix develop` provides Go, Node.js and the GTK/WebKit libraries
 
 The package version is read from `build/windows/info.json`, the same file the binary embeds, so it never needs bumping here.
 
-The Go and npm dependency hashes live in `nix/hashes.json`. After changing `go.mod`, `go.sum` or `frontend/package-lock.json`, refresh them:
+CI handles routine updates:
+
+- The `Nix` workflow (`.github/workflows/nix.yml`) runs on pull requests that touch Go, frontend or Nix files. It recomputes `nix/hashes.json`, commits the result to the PR branch when it changed, and builds the flake. On pull requests from forks it can't push, so it fails and asks for the manual refresh below.
+- The `Nix flake update` workflow (`.github/workflows/nix-flake-update.yml`) opens a pull request every Monday that updates `flake.lock`.
+
+The Go and npm dependency hashes live in `nix/hashes.json`. To refresh them by hand after changing `go.mod`, `go.sum` or `frontend/package-lock.json`, run:
 
 ```shell
 nix/update-hashes.sh

@@ -1,0 +1,33 @@
+name: Nix flake update
+
+# Opens (or refreshes) a weekly PR that bumps flake.lock. The Nix workflow then
+# runs on that PR, fixes nix/hashes.json if the new nixpkgs needs it, and
+# builds the flake.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-flake-lock:
+    name: Update flake.lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - uses: DeterminateSystems/update-flake-lock@v29
+        with:
+          # This repo doesn't let GITHUB_TOKEN create pull requests, and PRs
+          # opened with it wouldn't trigger the Nix workflow anyway, so this
+          # reuses the release-please PAT (contents + pull-requests write).
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          branch: nix/update-flake-lock
+          commit-msg: "build(nix): update flake.lock"
+          pr-title: "build(nix): update flake.lock"
