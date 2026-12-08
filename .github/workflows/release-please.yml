@@ -62,3 +62,24 @@ jobs:
           else
             echo "Build assets already up to date"
           fi
+
+      # Keep the Nix flake buildable at the release tag: bump nixpkgs, recompute
+      # nix/hashes.json for the current go.sum and frontend/package-lock.json,
+      # and build the flake before committing the result to the release PR.
+      - uses: cachix/install-nix-action@v32
+        if: ${{ steps.release-please.outputs.prs_created == 'true' }}
+
+      - name: Update Nix Flake on Release PR
+        if: ${{ steps.release-please.outputs.prs_created == 'true' }}
+        run: |
+          nix flake update
+          nix/update-hashes.sh
+          if git diff --quiet -- flake.lock nix/hashes.json; then
+            echo "Nix flake already up to date"
+            exit 0
+          fi
+          nix flake check -L
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build(nix): update flake.lock and dependency hashes" -- flake.lock nix/hashes.json
+          git push
