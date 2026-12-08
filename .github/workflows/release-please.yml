@@ -104,10 +104,13 @@ jobs:
           nix/update-hashes.sh
           nix flake check -L
 
-          # Carry the results over to the release branch.
+          # Carry the results over to the release branch. The working tree
+          # still holds the modified files, so force the checkout: without -f
+          # it aborts whenever the release branch has different versions of
+          # them (e.g. after an earlier run already committed hashes there).
           cp flake.lock nix/hashes.json "$RUNNER_TEMP/"
           git fetch --depth=1 origin "$BRANCH"
-          git checkout -B "$BRANCH" FETCH_HEAD
+          git checkout -f -B "$BRANCH" FETCH_HEAD
           cp "$RUNNER_TEMP/flake.lock" flake.lock
           cp "$RUNNER_TEMP/hashes.json" nix/hashes.json
           if git diff --quiet -- flake.lock nix/hashes.json; then
