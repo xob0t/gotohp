@@ -11,7 +11,7 @@ import (
 
 	"app/core"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Exercise the reporter through Bubble Tea's event loop, including its quit
