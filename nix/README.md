@@ -23,6 +23,8 @@ Install into your profile:
 nix profile install github:xob0t/gotohp#gotohp github:xob0t/gotohp#gotohp-cli
 ```
 
+The Nix hashes are refreshed when a release is prepared (see Maintenance), so `main` may not build between a dependency update and the next release. Release tags newer than v0.11.0 get fresh hashes, so for a dependable build pin one with `github:xob0t/gotohp/<tag>`.
+
 Or on NixOS, add it as a flake input:
 
 ```nix
@@ -45,10 +47,7 @@ For development, `nix develop` provides Go, Node.js and the GTK/WebKit libraries
 
 The package version is read from `build/windows/info.json`, the same file the binary embeds, so it never needs bumping here.
 
-CI handles routine updates:
-
-- The `Nix` workflow (`.github/workflows/nix.yml`) runs on pull requests that touch Go, frontend or Nix files. It recomputes `nix/hashes.json`, commits the result to the PR branch when it changed, and builds the flake. On pull requests from forks it can't push, so it fails and asks for the manual refresh below.
-- The `Nix flake update` workflow (`.github/workflows/nix-flake-update.yml`) opens a pull request every Monday that updates `flake.lock`.
+CI keeps the flake up to date on the release PR. Whenever the `Release Please` workflow (`.github/workflows/release-please.yml`) updates the release PR, it runs `nix flake update` and `nix/update-hashes.sh`. If anything changed, it builds the flake and commits `flake.lock` and `nix/hashes.json` to the release branch. Pull requests don't need to touch either file.
 
 The Go and npm dependency hashes live in `nix/hashes.json`. To refresh them by hand after changing `go.mod`, `go.sum` or `frontend/package-lock.json`, run:
 
