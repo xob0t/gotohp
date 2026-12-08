@@ -47,7 +47,7 @@ For development, `nix develop` provides Go, Node.js and the GTK/WebKit libraries
 
 The package version is read from `build/windows/info.json`, the same file the binary embeds, so it never needs bumping here.
 
-CI keeps the flake up to date on the release PR. Whenever the `Release Please` workflow (`.github/workflows/release-please.yml`) updates the release PR, it runs `nix flake update` and `nix/update-hashes.sh`. If anything changed, it builds the flake and commits `flake.lock` and `nix/hashes.json` to the release branch. Pull requests don't need to touch either file.
+CI keeps the flake up to date on the release PR. On every push to `main` while a release PR is open, the `nix` job of the `Release Please` workflow (`.github/workflows/release-please.yml`) runs `nix flake update` and `nix/update-hashes.sh` on that commit and builds the flake. If `flake.lock` or `nix/hashes.json` changed, it commits them to the release branch. Pull requests don't need to touch either file.
 
 The Go and npm dependency hashes live in `nix/hashes.json`. To refresh them by hand after changing `go.mod`, `go.sum` or `frontend/package-lock.json`, run:
 

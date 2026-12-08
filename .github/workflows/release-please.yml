@@ -9,6 +9,11 @@ permissions:
   contents: write
   pull-requests: write
 
+# Serialize runs so two quick pushes to main can't race on the release branch.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 env:
   WAILS_VERSION: v3.1.0
 
@@ -63,23 +68,53 @@ jobs:
             echo "Build assets already up to date"
           fi
 
-      # Keep the Nix flake buildable at the release tag: bump nixpkgs, recompute
-      # nix/hashes.json for the current go.sum and frontend/package-lock.json,
-      # and build the flake before committing the result to the release PR.
+  # Keep the Nix flake buildable at the release tag. Release Please only
+  # rewrites the release branch for releasable commits (feat, fix, ...), so the
+  # branch can lag behind main after build/ci/chore merges. This job therefore
+  # computes flake.lock and nix/hashes.json from the pushed main commit, builds
+  # the flake, and commits just those two files to the open release PR. Squash
+  # merging the release PR then carries them into main and the tag.
+  nix:
+    needs: release-please
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find Release PR
+        id: release-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "autorelease: pending"             --json headRefName --jq '.[0].headRefName // empty')
+          echo "Release PR branch: ${branch:-none}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: ${{ steps.release-pr.outputs.branch != '' }}
+        with:
+          ref: ${{ github.sha }}
+
       - uses: cachix/install-nix-action@v32
-        if: ${{ steps.release-please.outputs.prs_created == 'true' }}
+        if: ${{ steps.release-pr.outputs.branch != '' }}
 
       - name: Update Nix Flake on Release PR
-        if: ${{ steps.release-please.outputs.prs_created == 'true' }}
+        if: ${{ steps.release-pr.outputs.branch != '' }}
+        env:
+          BRANCH: ${{ steps.release-pr.outputs.branch }}
         run: |
           nix flake update
           nix/update-hashes.sh
+          nix flake check -L
+
+          # Carry the results over to the release branch.
+          cp flake.lock nix/hashes.json "$RUNNER_TEMP/"
+          git fetch --depth=1 origin "$BRANCH"
+          git checkout -B "$BRANCH" FETCH_HEAD
+          cp "$RUNNER_TEMP/flake.lock" flake.lock
+          cp "$RUNNER_TEMP/hashes.json" nix/hashes.json
           if git diff --quiet -- flake.lock nix/hashes.json; then
-            echo "Nix flake already up to date"
+            echo "Release PR already has the current flake.lock and hashes"
             exit 0
           fi
-          nix flake check -L
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "build(nix): update flake.lock and dependency hashes" -- flake.lock nix/hashes.json
-          git push
+          git push origin "HEAD:$BRANCH"
