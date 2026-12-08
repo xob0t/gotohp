@@ -249,7 +249,7 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
             </button>
           </TooltipTrigger>
           <TooltipContent class="max-w-72">
-            Identify Apple Live Photo image and MOV pairs via embedded metadata and upload them as one item.
+            Identify Apple Live Photo image and MOV/MP4 pairs via embedded metadata and upload them as one item.
           </TooltipContent>
         </Tooltip>
       </div>
@@ -317,7 +317,7 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
             </button>
           </TooltipTrigger>
           <TooltipContent class="max-w-72">
-            If a static photo was already uploaded, re-upload it alongside its MOV companion to upgrade it to a Live Photo. Both local photo and video files are required.
+            If a static photo was already uploaded, re-upload it alongside its MOV/MP4 companion to upgrade it to a Live Photo. Both local photo and video files are required.
           </TooltipContent>
         </Tooltip>
       </div>

@@ -246,7 +246,7 @@ func livePhotoCandidateType(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".heic", ".heif", ".jpg", ".jpeg":
 		return "photo"
-	case ".mov":
+	case ".mov", ".mp4":
 		return "video"
 	default:
 		return ""
