@@ -62,6 +62,9 @@ export interface UploadState {
   uploadedFiles: number;
   threads: Map<number, ThreadStatus>;
   results: UploadResults;
+  savedUpload: { Available: boolean; Pending: number; Error: string };
+  pauseReason: string;
+  failures: { paths: string[]; message: string }[];
   warnings: PreflightWarning[];
   // Byte tracking
   totalBytes: number;
@@ -83,6 +86,9 @@ class UploadManager {
     isUploading: false,
     totalFiles: 0,
     uploadedFiles: 0,
+    savedUpload: { Available: false, Pending: 0, Error: '' },
+    pauseReason: '',
+    failures: [],
     threads: new Map<number, ThreadStatus>(),
     results: {
       success: [],
@@ -144,7 +150,11 @@ class UploadManager {
       this.fileBytes.clear();
       this.totalBytesAdjustment = 0;
       this.resetUploadResults();
+      this.state.pauseReason = '';
+      this.state.failures = [];
       this.state.warnings = [];
+      this.state.albumStatus = null;
+      this.state.isCreatingAlbum = false;
     });
 
     // Handle async total bytes update (calculated after uploadStart)
@@ -171,15 +181,11 @@ class UploadManager {
     // Handle thread status updates
     Events.On("ThreadStatus", (event: { data: ThreadStatus }) => {
       const thread = event.data;
-      const prevThread = this.state.threads.get(thread.WorkerID);
 
       if (thread.Status === 'uploading' && thread.FilePath && thread.BytesTotal > 0) {
         this.fileBytes.set(thread.FilePath, thread.BytesTotal);
       }
 
-      if (thread.Status === 'error' && prevThread?.Message !== thread.Message) {
-        window.dispatchEvent(new CustomEvent('uploadError', { detail: thread }));
-      }
       
       this.state.threads.set(thread.WorkerID, thread);
       this.updateBytesAndSpeed();
@@ -190,6 +196,12 @@ class UploadManager {
       const { Path, Paths } = event.data;
 
       this.state.uploadedFiles += recordUploadResult(this.state.results, event.data);
+      if (event.data.IsError) {
+        this.state.failures.push({
+          paths: (Paths?.length ? Paths : [Path]).filter(Boolean),
+          message: event.data.ErrorMessage,
+        });
+      }
       if (!event.data.IsError) {
         const completedFileBytes = this.fileBytes.get(Path);
         if (completedFileBytes && completedFileBytes > 0) {
@@ -216,6 +228,13 @@ class UploadManager {
     // Handle upload stop
     Events.On("uploadStop", () => {
       this.state.isUploading = false;
+      this.state.pauseReason = '';
+    });
+    Events.On("savedUpload", (event: { data: UploadState['savedUpload'] }) => {
+      this.state.savedUpload = event.data;
+    });
+    Events.On("uploadPaused", (event: { data: string }) => {
+      this.state.pauseReason = event.data;
     });
 
     // Handle album creation progress

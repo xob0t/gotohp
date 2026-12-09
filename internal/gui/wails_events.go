@@ -21,4 +21,9 @@ func init() {
 	application.RegisterEvent[int64]("uploadTotalBytesDelta")
 	application.RegisterEvent[core.FilesDroppedEvent]("files-dropped")
 	application.RegisterEvent[core.StartUploadEvent]("startUpload")
+	application.RegisterEvent[application.Void]("resumeSavedUpload")
+	application.RegisterEvent[application.Void]("inspectSavedUpload")
+	application.RegisterEvent[application.Void]("discardSavedUpload")
+	application.RegisterEvent[core.SavedUploadStatus]("savedUpload")
+	application.RegisterEvent[string]("uploadPaused")
 }

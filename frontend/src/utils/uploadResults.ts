@@ -16,6 +16,26 @@ export interface UploadResults {
   warnings: SkippedUploadResult[]
 }
 
+export function describeUploadError(message: string): string {
+  const status = /\bstatus (\d{3})\b/i.exec(message)?.[1]
+  if (/no such host|name resolution|server misbehaving|lookup .*i\/o timeout/i.test(message)) {
+    return 'DNS resolution failed. Retry when your connection can resolve Google Photos.'
+  }
+  if (status === '429') {
+    return 'Google Photos rate limit reached. Wait before retrying and consider fewer upload threads.'
+  }
+  if (status === '409') {
+    return 'Google Photos aborted the request (HTTP 409). Retry the failed item.'
+  }
+  if (status?.startsWith('5')) {
+    return `Google Photos returned HTTP ${status}. Retry when the service recovers.`
+  }
+  if (status) {
+    return `Google Photos rejected the request (HTTP ${status}). See the JSON results for details.`
+  }
+  return message.replace(/\p{Cc}+/gu, ' ').trim() || 'Upload failed.'
+}
+
 export interface UploadResultEvent {
   MediaKey: string
   IsError: boolean

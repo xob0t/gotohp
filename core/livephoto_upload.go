@@ -21,6 +21,7 @@ type LivePhotoUploadOptions struct {
 	DeleteFromHost             bool
 	SetDateFromFilename        bool
 	UpdateExistingPhotosToLive bool
+	requireDuplicateCheck      bool
 }
 
 func uploadLivePhotoWithCallback(
@@ -74,7 +75,7 @@ func uploadLivePhotoWithCallback(
 		return "", false, fmt.Errorf("check Live Photo video deduplication: %w", videoCheckErr)
 	}
 	if photoRemoteKey != "" {
-		if options.UpdateExistingPhotosToLive {
+		if options.UpdateExistingPhotosToLive && !(options.requireDuplicateCheck && videoRemoteKey != "") {
 			reporter.TotalBytesDelta(-photoInfo.Size())
 			mediaKey, err := reconcileExistingLivePhoto(
 				ctx,

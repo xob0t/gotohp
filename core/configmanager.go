@@ -673,7 +673,17 @@ func (g *ConfigManager) SessionUploadOptions() UploadOptions {
 	ensureConfigLoaded()
 	configMu.RLock()
 	defer configMu.RUnlock()
-	return AppConfig.Preferences.UploadOptions()
+	opts := AppConfig.Preferences.UploadOptions()
+	opts.Api.Account = AppConfig.Account.Selected
+	return opts
+}
+
+//wails:ignore
+func (g *ConfigManager) UploadQueuePath() string {
+	ensureConfigLoaded()
+	configMu.RLock()
+	defer configMu.RUnlock()
+	return ConfigPath + ".uploads.jsonl"
 }
 
 func (g *ConfigManager) GetAccounts() AccountsState {

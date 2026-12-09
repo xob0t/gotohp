@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ThreadStatus } from '../utils/UploadManager'
+import { describeUploadError } from '../utils/uploadResults'
 import { Progress } from '@/components/ui/progress'
 
 const props = defineProps<{
@@ -53,7 +54,9 @@ const fileSizeDisplay = computed(() => {
   return `${formatBytes(props.thread.BytesUploaded)}/${formatBytes(props.thread.BytesTotal)}`
 })
 
-const statusMessage = computed(() => props.thread.Message.replace(/^Error:\s*/, ''))
+const statusMessage = computed(() => props.thread.Status === 'error'
+  ? describeUploadError(props.thread.Message.replace(/^Error:\s*/, ''))
+  : props.thread.Message)
 </script>
 
 <template>

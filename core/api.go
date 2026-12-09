@@ -50,6 +50,7 @@ type ApiOptions struct {
 	Proxy    string
 	Saver    bool
 	UseQuota bool
+	pause    *uploadPause
 }
 
 // NewApi creates a client for the account in opts using the loaded credential store.
@@ -82,6 +83,9 @@ func NewApi(opts ApiOptions) (*Api, error) {
 	}
 	api.saver = opts.Saver
 	api.useQuota = opts.UseQuota
+	if opts.pause != nil {
+		api.client.Transport = uploadPauseTransport{api.client.Transport, opts.pause}
+	}
 	return api, nil
 }
 
@@ -198,8 +202,7 @@ func (a *Api) getAuthToken() (map[string]string, error) {
 
 	// Check for errors
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return make(map[string]string), fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return make(map[string]string), responseError(resp)
 	}
 
 	// Parse the response body
@@ -293,8 +296,7 @@ func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) 
 
 	// Check for errors
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return "", fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return "", responseError(resp)
 	}
 
 	// Get the upload token from headers
@@ -365,8 +367,7 @@ func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
 
 	// Check for errors
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return "", fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return "", responseError(resp)
 	}
 
 	// Parse the response body
@@ -491,8 +492,7 @@ func (a *Api) doUploadRequest(ctx context.Context, uploadURL string, reader io.R
 
 	// Check for non-success status codes (includes retryable 5xx/429 and non-retryable 4xx)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return ScottyFinalizeToken{}, fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return ScottyFinalizeToken{}, responseError(resp)
 	}
 
 	bodyBytes, err := ReadResponseBody(resp)
@@ -636,8 +636,7 @@ func (a *Api) doCommitRequest(serializedData []byte) (mediaKey string, retryable
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return "", ShouldRetry(resp, nil), fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return "", ShouldRetry(resp, nil), responseError(resp)
 	}
 
 	bodyBytes, err := ReadResponseBody(resp)
@@ -745,8 +744,7 @@ func (a *Api) CreateAlbum(albumName string, mediaKeys []string) (string, error) 
 
 	// Check for errors
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return "", fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return "", responseError(resp)
 	}
 
 	// Parse the response body
@@ -835,8 +833,7 @@ func (a *Api) AddMediaToAlbum(albumMediaKey string, mediaKeys []string) error {
 
 	// Check for errors
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := ReadResponseBody(resp)
-		return fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+		return responseError(resp)
 	}
 
 	return nil
