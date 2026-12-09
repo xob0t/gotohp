@@ -33,9 +33,9 @@ type UploadManager struct {
 	reporter UploadReporter
 	logger   *slog.Logger
 	// apiOptions is captured from the options of the run in progress.
-	apiOptions   ApiOptions
-	retryItems   []UploadWorkItem
-	retryOptions UploadOptions
+	apiOptions ApiOptions
+
+	queuePath string
 }
 
 // NewUploadManager creates a manager that reports progress to reporter. A nil
@@ -130,8 +130,6 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 		m.mu.Unlock()
 		return
 	}
-	m.retryItems = nil
-	m.retryOptions = opts
 	m.mu.Unlock()
 
 	// Make preflight visible immediately so a long directory or metadata scan can
@@ -162,7 +160,24 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 		m.finish()
 		return
 	}
-	m.uploadWork(workItems, preflightWarnings, opts, false)
+	var queue *uploadQueue
+	if m.queuePath != "" && len(workItems) > 0 {
+		var err error
+		queue, err = lockUploadQueue(m.queuePath)
+		if err == nil {
+			err = queue.create(workItems, opts)
+		}
+		if err != nil {
+			if queue != nil {
+				queue.close()
+			}
+			m.reporter.Warning(PreflightWarning{Code: "upload-queue", Message: fmt.Sprintf("Cannot save upload queue: %v", err)})
+			m.ReportSavedUpload()
+			m.finish()
+			return
+		}
+	}
+	m.uploadWork(workItems, preflightWarnings, opts, queue)
 }
 
 func (m *UploadManager) beginLocked(opts UploadOptions) bool {
@@ -176,38 +191,35 @@ func (m *UploadManager) beginLocked(opts UploadOptions) bool {
 	return true
 }
 
-// RetryFailed submits the failed items from the last run using the original
-// account, album, and media policy. The retry always checks for remote duplicates.
-func (m *UploadManager) RetryFailed(threads int) {
-	m.mu.Lock()
-	if m.running {
-		m.mu.Unlock()
-		return
-	}
-	items := m.retryItems
-	opts := m.retryOptions
-	opts.ForceUpload = false
-	opts.requireDuplicateCheck = true
-	opts.Threads = max(1, threads)
-	if len(items) == 0 || !m.beginLocked(opts) {
-		m.mu.Unlock()
-		return
-	}
-	m.mu.Unlock()
-	m.reporter.UploadStart(UploadBatchStart{})
-	m.uploadWork(items, nil, opts, true)
-}
-
-func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings []PreflightWarning, opts UploadOptions, retrying bool) {
+func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings []PreflightWarning, opts UploadOptions, queue *uploadQueue) {
 	m.reportPreflight(len(workItems), preflightWarnings)
-
-	if len(workItems) == 0 {
+	finish := func() {
+		if queue != nil {
+			queue.close()
+			m.ReportSavedUpload()
+		}
 		m.finish()
-		return
 	}
 
+	if queue != nil {
+		opts.Api.pause = &uploadPause{
+			cancel: m.getCancelChan(),
+			notify: func(reason string) {
+				if reporter, ok := m.reporter.(interface{ UploadPaused(string) }); ok {
+					reporter.UploadPaused(reason)
+				}
+			},
+		}
+		m.apiOptions = opts.Api
+	}
+	if len(workItems) == 0 {
+		if queue != nil {
+			m.finishSavedBatch(queue, opts)
+		}
+		finish()
+		return
+	}
 	if _, err := NewApi(opts.Api); err != nil {
-		m.retryItems = workItems
 		for _, item := range workItems {
 			path := uploadWorkPrimaryPath(item)
 			m.reporter.FileResult(FileUploadResult{
@@ -219,7 +231,7 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 				Paths:        uploadWorkPaths(item),
 			})
 		}
-		m.finish()
+		finish()
 		return
 	}
 
@@ -240,6 +252,10 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 
 	// Don't start more threads than files to process
 	numWorkers := min(opts.Threads, len(workItems))
+	workerOpts := opts
+	if queue != nil {
+		workerOpts.DeleteFromHost = false // Cleanup must follow the durable checkpoint.
+	}
 
 	// Create a worker pool for concurrent uploads
 	workChan := make(chan UploadWorkItem, len(workItems))
@@ -248,7 +264,7 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 	// Start workers
 	for i := range numWorkers {
 		m.wg.Add(1)
-		go m.runWorker(i, workChan, results, opts)
+		go m.runWorker(i, workChan, results, workerOpts)
 	}
 
 	// Send work to workers
@@ -268,12 +284,7 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 	go func() {
 		// Collect successful uploads with path -> mediaKey mapping for AUTO mode
 		successfulUploads := make(map[string]string) // path -> mediaKey
-		retryQueue := make(map[string]bool)
-		if retrying {
-			for _, item := range workItems {
-				retryQueue[uploadWorkPrimaryPath(item)] = true
-			}
-		}
+		checkpointFailed := false
 
 		// Wait for all workers to finish in a separate goroutine, then close results
 		go func() {
@@ -283,42 +294,46 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 
 		// Process all results (this blocks until results channel is closed)
 		for result := range results {
-			m.reporter.FileResult(result)
 			if result.IsError {
-				retryQueue[result.Path] = true
 				m.logger.Error("upload error", "path", result.Path, "error", result.Error)
 			} else {
-				delete(retryQueue, result.Path)
+				if queue != nil && !checkpointFailed {
+					if err := queue.checkpoint(result); err != nil {
+						checkpointFailed = true
+						m.reporter.Warning(PreflightWarning{Code: "upload-queue", Message: fmt.Sprintf("Upload stopped: could not save checkpoint: %v", err)})
+						m.Cancel()
+					} else if opts.DeleteFromHost && !result.Skipped {
+						for _, path := range result.Paths {
+							if err := os.Remove(path); err != nil {
+								m.reporter.Warning(PreflightWarning{Paths: []string{path}, Code: "local-cleanup-failed", Message: err.Error()})
+							}
+						}
+					}
+				}
 				m.logger.Info("upload success", "path", result.Path)
 				if result.MediaKey != "" {
 					successfulUploads[result.Path] = result.MediaKey
 				}
 			}
+			m.reporter.FileResult(result)
 		}
 
 		m.logger.Info("upload complete", "successful", len(successfulUploads),
 			"albumName", opts.AlbumName, "albumAutoMode", opts.AlbumAutoMode)
 
-		if len(successfulUploads) > 0 {
+		if queue != nil && !checkpointFailed && !m.isCancelled() && len(queue.pending()) == 0 {
+			m.finishSavedBatch(queue, opts)
+		} else if queue == nil && len(successfulUploads) > 0 {
 			m.handleAlbumCreation(successfulUploads, opts.AlbumName, opts.AlbumAutoMode)
 		}
 
-		m.retryItems = nil
-		for _, item := range workItems {
-			if retryQueue[uploadWorkPrimaryPath(item)] {
-				m.retryItems = append(m.retryItems, item)
-			}
-		}
 		<-bytesDone
-		m.finish()
+		finish()
 	}()
 }
 
 // finish signals the end of a run and releases the manager for the next one.
 func (m *UploadManager) finish() {
-	if reporter, ok := m.reporter.(interface{ RetryAvailable(int) }); ok {
-		reporter.RetryAvailable(len(m.retryItems))
-	}
 	m.reporter.UploadStop()
 	m.mu.Lock()
 	m.running = false
@@ -642,7 +657,7 @@ func uploadSingleFile(ctx context.Context, api *Api, filePath string, opts Uploa
 
 		mediakey, err = api.FindRemoteMediaByHash(sha1_hash_bytes)
 		if err != nil {
-			if opts.requireDuplicateCheck {
+			if opts.requireDuplicateCheck || (opts.Api.pause != nil && uploadPauseReason(err) != "") {
 				return "", fmt.Errorf("cannot safely retry: duplicate check failed: %w", err)
 			}
 			// Non-fatal: log via callback and continue with upload
@@ -792,7 +807,15 @@ func (m *UploadManager) runWorker(workerID int, workChan <-chan UploadWorkItem, 
 			path := uploadWorkPrimaryPath(item)
 			paths := uploadWorkPaths(item)
 			isLivePhoto := item.Kind == UploadWorkLivePhoto
-			mediaKey, skipped, err := uploadWorkItem(ctx, api, item, opts, workerID, m.reporter)
+			attemptOpts := opts
+			mediaKey, skipped, err := uploadWorkItem(ctx, api, item, attemptOpts, workerID, m.reporter)
+			for opts.Api.pause != nil && mediaKey == "" && uploadPauseReason(err) != "" && ctx.Err() == nil {
+				// A failed attempt can have created a remote item. Always check
+				// for it again before attempting to send the bytes.
+				attemptOpts.ForceUpload = false
+				attemptOpts.requireDuplicateCheck = true
+				mediaKey, skipped, err = uploadWorkItem(ctx, api, item, attemptOpts, workerID, m.reporter)
+			}
 			if err != nil && mediaKey != "" {
 				results <- FileUploadResult{IsLivePhoto: isLivePhoto, Path: path, Paths: paths, MediaKey: mediaKey}
 				m.reporter.Warning(PreflightWarning{
@@ -877,6 +900,7 @@ func uploadWorkItem(ctx context.Context, api *Api, item UploadWorkItem, opts Upl
 			DeleteFromHost:             opts.DeleteFromHost,
 			SetDateFromFilename:        opts.SetDateFromFilename,
 			UpdateExistingPhotosToLive: opts.UpdateExistingPhotosToLive,
+			requireDuplicateCheck:      opts.requireDuplicateCheck,
 		}, workerID, reporter)
 	default:
 		return "", false, fmt.Errorf("unsupported upload work kind %q", item.Kind)

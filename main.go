@@ -71,13 +71,22 @@ func runGUI() {
 	})
 
 	uploadManager := core.NewUploadManager(gui.NewWailsReporter(wailsApp), wailsApp.Logger)
+	uploadManager.EnableSavedUploads(configManager.UploadQueuePath())
 
 	// Listen for upload cancel event
 	wailsApp.Event.On("uploadCancel", func(e *application.CustomEvent) {
 		uploadManager.Cancel()
 	})
-	wailsApp.Event.On("retryFailedUploads", func(e *application.CustomEvent) {
-		uploadManager.RetryFailed(configManager.SessionUploadOptions().Threads)
+	wailsApp.Event.On("resumeSavedUpload", func(e *application.CustomEvent) {
+		uploadManager.ResumeSavedUpload(configManager.SessionUploadOptions())
+	})
+	wailsApp.Event.On("inspectSavedUpload", func(e *application.CustomEvent) {
+		if !uploadManager.IsRunning() {
+			uploadManager.ReportSavedUpload()
+		}
+	})
+	wailsApp.Event.On("discardSavedUpload", func(e *application.CustomEvent) {
+		uploadManager.DiscardSavedUpload()
 	})
 
 	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {

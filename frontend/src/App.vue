@@ -24,6 +24,7 @@ import NotificationsPanel from './components/NotificationsPanel.vue'
 useColorMode().value = "dark"
 
 const { state: uploadState } = uploadManager
+const confirmDiscard = ref(false)
 const notices = ref<{ level: string; title: string; description?: string }[]>([])
 function notify(level: string, title: string, details?: { description?: string }) {
   notices.value = [{ level, title, description: details?.description }, ...notices.value].slice(0, 20)
@@ -137,6 +138,7 @@ function openAccountSetup() {
 }
 
 onMounted(async () => {
+  await Events.Emit('inspectSavedUpload')
   await refreshCredentials()
 
 })
@@ -456,7 +458,7 @@ onUnmounted(() => {
           </Sheet>
 
           <div
-            v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0 || uploadState.retryCount > 0"
+            v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0"
             class="flex flex-col items-center gap-2 border rounded-lg p-5 mt-5"
           >
             <h2 class="text-l font-semibold select-none ">
@@ -483,6 +485,46 @@ onUnmounted(() => {
     >
       <Upload />
     </div>
+    <section
+      v-if="!uploadState.isUploading && uploadState.savedUpload.Available"
+      class="w-full shrink-0 space-y-2 border-t px-4 py-3 text-sm"
+      style="--wails-draggable: none"
+    >
+      <p v-if="uploadState.savedUpload.Error">
+        {{ uploadState.savedUpload.Error }}
+      </p>
+      <p v-else>
+        Saved upload · {{ uploadState.savedUpload.Pending }} remaining
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          :disabled="!!uploadState.savedUpload.Error"
+          @click="Events.Emit('resumeSavedUpload')"
+        >
+          Resume saved upload
+        </Button>
+        <Button
+          v-if="uploadState.savedUpload.Error"
+          variant="outline"
+          @click="Events.Emit('inspectSavedUpload')"
+        >
+          Refresh
+        </Button>
+        <Button
+          variant="outline"
+          @click="confirmDiscard = !confirmDiscard"
+        >
+          {{ confirmDiscard ? 'Keep queue' : 'Discard queue' }}
+        </Button>
+        <Button
+          v-if="confirmDiscard"
+          variant="destructive"
+          @click="confirmDiscard = false; Events.Emit('discardSavedUpload')"
+        >
+          Confirm discard
+        </Button>
+      </div>
+    </section>
     <GoogleAuthSetup
       v-model:open="isAccountSetupOpen"
       @account-added="refreshCredentials"

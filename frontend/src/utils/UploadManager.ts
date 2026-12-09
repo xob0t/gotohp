@@ -62,7 +62,8 @@ export interface UploadState {
   uploadedFiles: number;
   threads: Map<number, ThreadStatus>;
   results: UploadResults;
-  retryCount: number;
+  savedUpload: { Available: boolean; Pending: number; Error: string };
+  pauseReason: string;
   failures: { paths: string[]; message: string }[];
   warnings: PreflightWarning[];
   // Byte tracking
@@ -85,7 +86,8 @@ class UploadManager {
     isUploading: false,
     totalFiles: 0,
     uploadedFiles: 0,
-    retryCount: 0,
+    savedUpload: { Available: false, Pending: 0, Error: '' },
+    pauseReason: '',
     failures: [],
     threads: new Map<number, ThreadStatus>(),
     results: {
@@ -148,7 +150,7 @@ class UploadManager {
       this.fileBytes.clear();
       this.totalBytesAdjustment = 0;
       this.resetUploadResults();
-      this.state.retryCount = 0;
+      this.state.pauseReason = '';
       this.state.failures = [];
       this.state.warnings = [];
       this.state.albumStatus = null;
@@ -224,11 +226,15 @@ class UploadManager {
     });
 
     // Handle upload stop
-    Events.On("uploadRetryAvailable", (event: { data: number }) => {
-      this.state.retryCount = event.data;
-    });
     Events.On("uploadStop", () => {
       this.state.isUploading = false;
+      this.state.pauseReason = '';
+    });
+    Events.On("savedUpload", (event: { data: UploadState['savedUpload'] }) => {
+      this.state.savedUpload = event.data;
+    });
+    Events.On("uploadPaused", (event: { data: string }) => {
+      this.state.pauseReason = event.data;
     });
 
     // Handle album creation progress

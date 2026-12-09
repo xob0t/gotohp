@@ -678,6 +678,14 @@ func (g *ConfigManager) SessionUploadOptions() UploadOptions {
 	return opts
 }
 
+//wails:ignore
+func (g *ConfigManager) UploadQueuePath() string {
+	ensureConfigLoaded()
+	configMu.RLock()
+	defer configMu.RUnlock()
+	return ConfigPath + ".uploads.jsonl"
+}
+
 func (g *ConfigManager) GetAccounts() AccountsState {
 	ensureConfigLoaded()
 	configMu.RLock()

@@ -84,8 +84,7 @@ func CheckResponse(resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
-	body, _ := ReadResponseBody(resp)
-	return fmt.Errorf("request failed with status %d: %s", resp.StatusCode, string(body))
+	return responseError(resp)
 }
 
 func ReadResponseBody(resp *http.Response) ([]byte, error) {

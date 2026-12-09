@@ -110,6 +110,13 @@ const albumProgressPercent = computed(() => {
     </div>
 
     <!-- Main progress bar -->
+    <p
+      v-if="state.pauseReason"
+      role="status"
+      class="mb-2 rounded-md border px-3 py-2 text-xs text-amber-400"
+    >
+      Upload paused. {{ state.pauseReason }}. GoToHP will retry automatically.
+    </p>
     <div class="mb-4">
       <Progress
         :model-value="progressPercent"
