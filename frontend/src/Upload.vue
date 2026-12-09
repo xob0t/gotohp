@@ -5,7 +5,7 @@ import { Progress } from "./components/ui/progress"
 import { ScrollArea } from "./components/ui/scroll-area"
 import ThreadProgress from "./components/ThreadProgress.vue"
 import { uploadManager } from './utils/UploadManager'
-import { X, Clock, Zap, FolderPlus, AlertTriangle } from '@lucide/vue'
+import { X, Clock, Zap, FolderPlus } from '@lucide/vue'
 
 const { state } = uploadManager
 
@@ -77,9 +77,6 @@ const albumProgressPercent = computed(() => {
   return Math.round((state.albumStatus.ItemsAdded / state.albumStatus.TotalItems) * 100)
 })
 
-function warningFiles(paths: string[]): string {
-  return paths.map(path => path.split(/[\\/]/).pop()).filter(Boolean).join(', ')
-}
 </script>
 
 <template>
@@ -91,6 +88,11 @@ function warningFiles(paths: string[]): string {
       </p>
       <p class="text-xs text-muted-foreground">
         items processed
+      </p>
+      <p class="mt-1 text-xs text-muted-foreground">
+        {{ state.results.success.length }} succeeded ·
+        {{ state.results.fail.length }} failed ·
+        {{ state.results.skipped.length }} skipped
       </p>
     </div>
 
@@ -146,30 +148,6 @@ function warningFiles(paths: string[]): string {
       </p>
     </div>
 
-    <div
-      v-if="state.warnings.length"
-      class="mb-3 space-y-1.5"
-    >
-      <div
-        v-for="(warning, index) in state.warnings"
-        :key="`${warning.Code}-${index}`"
-        class="flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-amber-700 dark:text-amber-300"
-      >
-        <AlertTriangle
-          :size="14"
-          class="mt-0.5 shrink-0"
-        />
-        <div class="min-w-0">
-          <p class="text-xs leading-snug">
-            {{ warning.Message }}
-          </p>
-          <p class="truncate text-[10px] opacity-75">
-            {{ warningFiles(warning.Paths) }}
-          </p>
-        </div>
-      </div>
-    </div>
-
     <!-- Thread list - scrollable -->
     <div class="flex-1 min-h-0 mb-3">
       <p class="text-xs text-muted-foreground mb-1.5">
@@ -190,7 +168,7 @@ function warningFiles(paths: string[]): string {
     <Button
       variant="destructive"
       size="sm"
-      class="w-full"
+      class="w-full shrink-0"
       @click="() => uploadManager.cancelUpload()"
     >
       <X

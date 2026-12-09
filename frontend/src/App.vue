@@ -19,13 +19,16 @@ import './index.css'
 import SettingsPanel from "./SettingsPanel.vue"
 import Upload from './Upload.vue'
 import { uploadManager } from './utils/UploadManager'
-import Toaster from './components/ui/sonner/Sonner.vue'
-
-import { toast } from "vue-sonner"
+import NotificationsPanel from './components/NotificationsPanel.vue'
 
 useColorMode().value = "dark"
 
 const { state: uploadState } = uploadManager
+const notices = ref<{ level: string; title: string; description?: string }[]>([])
+function notify(level: string, title: string, details?: { description?: string }) {
+  notices.value = [{ level, title, description: details?.description }, ...notices.value].slice(0, 20)
+}
+
 const copyButtonText = ref('Copy as JSON');
 
 // Drag state for dual drop zones
@@ -53,7 +56,7 @@ watch(selectedOption, async (newValue) => {
       console.log('Successfully updated selected value:', newValue)
     } catch (error) {
       console.error('Failed to update selected value:', error)
-      toast.error('Failed to update selected account.')
+      notify('error', 'Failed to update selected account.')
     }
   } else {
     tokenBindingEmail.value = ''
@@ -83,7 +86,7 @@ async function refreshCredentials() {
     }
   } catch (error) {
     console.error('Failed to refresh Google accounts:', error)
-    toast.error('Could not refresh Google accounts', {
+    notify('error', 'Could not refresh Google accounts', {
       description: error instanceof Error ? error.message : String(error),
     })
   }
@@ -97,10 +100,10 @@ async function addTokenBindingAliasFromADB() {
     await ConfigManager.AddTokenBindingAliasFromADB(tokenBindingEmail.value)
     await refreshCredentials()
     tokenBindingEmail.value = ''
-    toast.success('Token binding key added.')
+    notify('success', 'Token binding key added.')
   } catch (error) {
     console.error('Failed to add token binding key:', error)
-    toast.error('Failed to add token binding key', {
+    notify('error', 'Failed to add token binding key', {
       description: error instanceof Error ? error.message : String(error),
     })
   } finally {
@@ -118,11 +121,11 @@ async function removeCredentials(email: string) {
     if (removedSelectedAccount && options.value.length > 0 && !selectedOption.value) {
       selectedOption.value = options.value[0]
     }
-    toast.success('Credentials removed.')
+    notify('success', 'Credentials removed.')
     return true
   } catch (error) {
     console.error('Failed to remove credentials:', error)
-    toast.error('Failed to remove credentials.')
+    notify('error', 'Failed to remove credentials.')
     return false
   } finally {
     removingAccount.value = ''
@@ -138,8 +141,11 @@ onMounted(async () => {
 
 })
 
-const handleCopyClick = () => {
-  uploadManager.copyResultsAsJson();
+const handleCopyClick = async () => {
+  if (!await uploadManager.copyResultsAsJson()) {
+    notify('error', 'Could not copy upload results.')
+    return
+  }
   copyButtonText.value = 'Copied!';
   setTimeout(() => copyButtonText.value = 'Copy as JSON', 1000);
 };
@@ -226,26 +232,16 @@ const albumErrorHandler = (e: Event) => {
   const { AlbumName, Error } = event.detail
   // Check if it's a 404 error (album key not found)
   if (Error.includes('404')) {
-    toast.error('Album not found', {
+    notify('error', 'Album not found', {
       description: `The album key "${AlbumName}" does not exist or is invalid.`,
     })
   } else {
-    toast.error('Failed to create album', {
+    notify('error', 'Failed to create album', {
       description: `Album "${AlbumName}": ${Error}`,
     })
   }
 }
 
-const uploadErrorHandler = (e: Event) => {
-  const event = e as CustomEvent<{ FileName: string; Message: string }>
-  const { FileName, Message } = event.detail
-  const errorMessage = Message.replace(/^Error:\s*/, '')
-  toast.error(FileName ? `Upload failed: ${FileName}` : 'Upload failed', {
-    description: errorMessage,
-    duration: 10000,
-    important: true,
-  })
-}
 
 onMounted(() => {
   document.addEventListener('dragenter', onDragEnter)
@@ -253,7 +249,6 @@ onMounted(() => {
   document.addEventListener('dragover', onDragOver)
   document.addEventListener('drop', onDrop)
   window.addEventListener('albumError', albumErrorHandler)
-  window.addEventListener('uploadError', uploadErrorHandler)
 
   // Listen for files-dropped event from backend
   Events.On('files-dropped', async (event: { data: { files: string[]; dropZone: string } }) => {
@@ -271,7 +266,7 @@ onMounted(() => {
         await Events.Emit('startUpload', { files })
       } catch (error) {
         console.error('Failed to start upload:', error)
-        toast.error('Failed to start upload', {
+        notify('error', 'Failed to start upload', {
           description: error instanceof Error ? error.message : String(error),
         })
       }
@@ -285,7 +280,6 @@ onUnmounted(() => {
   document.removeEventListener('dragover', onDragOver)
   document.removeEventListener('drop', onDrop)
   window.removeEventListener('albumError', albumErrorHandler)
-  window.removeEventListener('uploadError', uploadErrorHandler)
   if (dragLeaveTimeout) {
     clearTimeout(dragLeaveTimeout)
   }
@@ -297,10 +291,11 @@ onUnmounted(() => {
     class="w-screen h-screen flex flex-col items-center"
     style="--wails-draggable: drag"
   >
+    <NotificationsPanel :notices="notices" />
     <!-- Drop zones shown when dragging files -->
     <div
       v-if="!uploadState.isUploading && isDraggingFiles && options.length > 0"
-      class="w-screen h-screen flex flex-col gap-3 p-6"
+      class="w-screen min-h-0 flex flex-1 flex-col gap-3 p-6"
       style="--wails-draggable: none"
     >
       <div
@@ -344,7 +339,7 @@ onUnmounted(() => {
     <!-- Normal UI (not dragging) -->
     <div
       v-else-if="!uploadState.isUploading"
-      class="w-screen h-screen flex flex-col items-center gap-4 max-w-md px-6 pt-30"
+      class="w-screen min-h-0 flex flex-1 flex-col items-center gap-4 max-w-md overflow-y-auto px-6 py-8"
       data-file-drop-target
     >
       <template v-if="options.length === 0">
@@ -461,7 +456,7 @@ onUnmounted(() => {
           </Sheet>
 
           <div
-            v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0"
+            v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0 || uploadState.retryCount > 0"
             class="flex flex-col items-center gap-2 border rounded-lg p-5 mt-5"
           >
             <h2 class="text-l font-semibold select-none ">
@@ -484,19 +479,13 @@ onUnmounted(() => {
     </div>
     <div
       v-if="uploadState.isUploading"
-      class="w-full h-full"
+      class="w-full min-h-0 flex-1"
     >
       <Upload />
     </div>
     <GoogleAuthSetup
       v-model:open="isAccountSetupOpen"
       @account-added="refreshCredentials"
-    />
-    <Toaster
-      position="bottom-center"
-      rich-colors
-      expand
-      :visible-toasts="4"
     />
   </main>
 </template>

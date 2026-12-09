@@ -10,6 +10,7 @@ type UploadOptions struct {
 	ExcludePattern                string
 	Threads                       int
 	ForceUpload                   bool
+	requireDuplicateCheck         bool
 	DeleteFromHost                bool
 	DisableUnsupportedFilesFilter bool
 	SetDateFromFilename           bool

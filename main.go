@@ -76,6 +76,9 @@ func runGUI() {
 	wailsApp.Event.On("uploadCancel", func(e *application.CustomEvent) {
 		uploadManager.Cancel()
 	})
+	wailsApp.Event.On("retryFailedUploads", func(e *application.CustomEvent) {
+		uploadManager.RetryFailed(configManager.SessionUploadOptions().Threads)
+	})
 
 	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 		paths := event.Context().DroppedFiles()

@@ -33,7 +33,9 @@ type UploadManager struct {
 	reporter UploadReporter
 	logger   *slog.Logger
 	// apiOptions is captured from the options of the run in progress.
-	apiOptions ApiOptions
+	apiOptions   ApiOptions
+	retryItems   []UploadWorkItem
+	retryOptions UploadOptions
 }
 
 // NewUploadManager creates a manager that reports progress to reporter. A nil
@@ -124,14 +126,12 @@ type ThreadStatus struct {
 func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 	opts = opts.normalized()
 	m.mu.Lock()
-	if m.running {
+	if !m.beginLocked(opts) {
 		m.mu.Unlock()
 		return
 	}
-	m.running = true
-	m.cancel = make(chan struct{})
-	m.canceled = false
-	m.apiOptions = opts.Api
+	m.retryItems = nil
+	m.retryOptions = opts
 	m.mu.Unlock()
 
 	// Make preflight visible immediately so a long directory or metadata scan can
@@ -162,6 +162,43 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 		m.finish()
 		return
 	}
+	m.uploadWork(workItems, preflightWarnings, opts, false)
+}
+
+func (m *UploadManager) beginLocked(opts UploadOptions) bool {
+	if m.running {
+		return false
+	}
+	m.running = true
+	m.cancel = make(chan struct{})
+	m.canceled = false
+	m.apiOptions = opts.Api
+	return true
+}
+
+// RetryFailed submits the failed items from the last run using the original
+// account, album, and media policy. The retry always checks for remote duplicates.
+func (m *UploadManager) RetryFailed(threads int) {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return
+	}
+	items := m.retryItems
+	opts := m.retryOptions
+	opts.ForceUpload = false
+	opts.requireDuplicateCheck = true
+	opts.Threads = max(1, threads)
+	if len(items) == 0 || !m.beginLocked(opts) {
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	m.reporter.UploadStart(UploadBatchStart{})
+	m.uploadWork(items, nil, opts, true)
+}
+
+func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings []PreflightWarning, opts UploadOptions, retrying bool) {
 	m.reportPreflight(len(workItems), preflightWarnings)
 
 	if len(workItems) == 0 {
@@ -170,13 +207,16 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 	}
 
 	if _, err := NewApi(opts.Api); err != nil {
+		m.retryItems = workItems
 		for _, item := range workItems {
 			path := uploadWorkPrimaryPath(item)
 			m.reporter.FileResult(FileUploadResult{
 				IsError:      true,
+				IsLivePhoto:  item.Kind == UploadWorkLivePhoto,
 				Error:        err,
 				ErrorMessage: err.Error(),
 				Path:         path,
+				Paths:        uploadWorkPaths(item),
 			})
 		}
 		m.finish()
@@ -184,7 +224,9 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 	}
 
 	// Calculate total bytes asynchronously and emit update when complete
+	bytesDone := make(chan struct{})
 	go func() {
+		defer close(bytesDone)
 		var totalBytes int64
 		for _, item := range workItems {
 			for _, path := range uploadWorkPaths(item) {
@@ -226,6 +268,12 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 	go func() {
 		// Collect successful uploads with path -> mediaKey mapping for AUTO mode
 		successfulUploads := make(map[string]string) // path -> mediaKey
+		retryQueue := make(map[string]bool)
+		if retrying {
+			for _, item := range workItems {
+				retryQueue[uploadWorkPrimaryPath(item)] = true
+			}
+		}
 
 		// Wait for all workers to finish in a separate goroutine, then close results
 		go func() {
@@ -237,8 +285,10 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 		for result := range results {
 			m.reporter.FileResult(result)
 			if result.IsError {
+				retryQueue[result.Path] = true
 				m.logger.Error("upload error", "path", result.Path, "error", result.Error)
 			} else {
+				delete(retryQueue, result.Path)
 				m.logger.Info("upload success", "path", result.Path)
 				if result.MediaKey != "" {
 					successfulUploads[result.Path] = result.MediaKey
@@ -253,12 +303,22 @@ func (m *UploadManager) Upload(paths []string, opts UploadOptions) {
 			m.handleAlbumCreation(successfulUploads, opts.AlbumName, opts.AlbumAutoMode)
 		}
 
+		m.retryItems = nil
+		for _, item := range workItems {
+			if retryQueue[uploadWorkPrimaryPath(item)] {
+				m.retryItems = append(m.retryItems, item)
+			}
+		}
+		<-bytesDone
 		m.finish()
 	}()
 }
 
 // finish signals the end of a run and releases the manager for the next one.
 func (m *UploadManager) finish() {
+	if reporter, ok := m.reporter.(interface{ RetryAvailable(int) }); ok {
+		reporter.RetryAvailable(len(m.retryItems))
+	}
 	m.reporter.UploadStop()
 	m.mu.Lock()
 	m.running = false
@@ -582,6 +642,9 @@ func uploadSingleFile(ctx context.Context, api *Api, filePath string, opts Uploa
 
 		mediakey, err = api.FindRemoteMediaByHash(sha1_hash_bytes)
 		if err != nil {
+			if opts.requireDuplicateCheck {
+				return "", fmt.Errorf("cannot safely retry: duplicate check failed: %w", err)
+			}
 			// Non-fatal: log via callback and continue with upload
 			reporter.ThreadStatus(ThreadStatus{
 				WorkerID: workerID,

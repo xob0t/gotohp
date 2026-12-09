@@ -18,6 +18,7 @@ func NewWailsReporter(app *application.App) *WailsReporter {
 
 func (w *WailsReporter) UploadStart(s core.UploadBatchStart) { w.app.Event.Emit("uploadStart", s) }
 func (w *WailsReporter) UploadStop()                         { w.app.Event.Emit("uploadStop", nil) }
+func (w *WailsReporter) RetryAvailable(n int)                { w.app.Event.Emit("uploadRetryAvailable", n) }
 func (w *WailsReporter) TotalBytes(n int64)                  { w.app.Event.Emit("uploadTotalBytes", n) }
 func (w *WailsReporter) TotalBytesDelta(n int64)             { w.app.Event.Emit("uploadTotalBytesDelta", n) }
 func (w *WailsReporter) Warning(p core.PreflightWarning)     { w.app.Event.Emit("uploadWarning", p) }

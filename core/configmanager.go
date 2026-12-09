@@ -673,7 +673,9 @@ func (g *ConfigManager) SessionUploadOptions() UploadOptions {
 	ensureConfigLoaded()
 	configMu.RLock()
 	defer configMu.RUnlock()
-	return AppConfig.Preferences.UploadOptions()
+	opts := AppConfig.Preferences.UploadOptions()
+	opts.Api.Account = AppConfig.Account.Selected
+	return opts
 }
 
 func (g *ConfigManager) GetAccounts() AccountsState {
