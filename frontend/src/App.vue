@@ -493,6 +493,9 @@ onUnmounted(() => {
       <p v-if="uploadState.savedUpload.Error">
         {{ uploadState.savedUpload.Error }}
       </p>
+      <p v-else-if="uploadState.savedUpload.Pending === 0">
+        Saved upload · ready to finalize
+      </p>
       <p v-else>
         Saved upload · {{ uploadState.savedUpload.Pending }} remaining
       </p>

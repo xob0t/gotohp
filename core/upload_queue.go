@@ -25,8 +25,9 @@ type uploadQueueHeader struct {
 }
 
 type uploadCheckpoint struct {
-	Path     string
-	MediaKey string
+	Path       string   `json:",omitempty"`
+	MediaKey   string   `json:",omitempty"`
+	AlbumPaths []string `json:",omitempty"`
 }
 
 // The first line is an atomic snapshot. Later lines are flushed individually
@@ -38,6 +39,7 @@ type uploadQueue struct {
 	file      *os.File
 	header    uploadQueueHeader
 	completed map[string]string
+	inAlbum   map[string]bool
 }
 
 func lockUploadQueue(path string) (*uploadQueue, error) {
@@ -52,7 +54,7 @@ func lockUploadQueue(path string) (*uploadQueue, error) {
 	if !acquired {
 		return nil, errors.New("another GoToHP instance is using the saved queue")
 	}
-	return &uploadQueue{path: path, lock: lock, completed: make(map[string]string)}, nil
+	return &uploadQueue{path: path, lock: lock, completed: make(map[string]string), inAlbum: make(map[string]bool)}, nil
 }
 
 func (q *uploadQueue) close() {
@@ -125,10 +127,21 @@ func (q *uploadQueue) load() error {
 			return err
 		}
 		var record uploadCheckpoint
-		if err := json.Unmarshal(line, &record); err != nil || !paths[record.Path] {
+		if err := json.Unmarshal(line, &record); err != nil {
 			return errors.New("invalid checkpoint in saved upload queue")
 		}
-		q.completed[record.Path] = record.MediaKey
+		if len(record.AlbumPaths) > 0 && record.Path == "" {
+			for _, path := range record.AlbumPaths {
+				if q.completed[path] == "" {
+					return errors.New("invalid album checkpoint in saved upload queue")
+				}
+				q.inAlbum[path] = true
+			}
+		} else if paths[record.Path] && len(record.AlbumPaths) == 0 {
+			q.completed[record.Path] = record.MediaKey
+		} else {
+			return errors.New("invalid checkpoint in saved upload queue")
+		}
 		position += int64(len(line))
 	}
 }
@@ -144,13 +157,37 @@ func (q *uploadQueue) pending() []UploadWorkItem {
 }
 
 func (q *uploadQueue) checkpoint(result FileUploadResult) error {
-	if err := json.NewEncoder(q.file).Encode(uploadCheckpoint{result.Path, result.MediaKey}); err != nil {
-		return err
-	}
-	if err := q.file.Sync(); err != nil {
+	if err := q.appendCheckpoint(uploadCheckpoint{Path: result.Path, MediaKey: result.MediaKey}); err != nil {
 		return err
 	}
 	q.completed[result.Path] = result.MediaKey
+	return nil
+}
+
+func (q *uploadQueue) appendCheckpoint(record uploadCheckpoint) error {
+	if err := json.NewEncoder(q.file).Encode(record); err != nil {
+		return err
+	}
+	return q.file.Sync()
+}
+
+func (q *uploadQueue) pendingAlbumUploads() map[string]string {
+	keys := make(map[string]string)
+	for path, key := range q.completed {
+		if key != "" && !q.inAlbum[path] {
+			keys[path] = key
+		}
+	}
+	return keys
+}
+
+func (q *uploadQueue) checkpointAlbum(paths []string) error {
+	if err := q.appendCheckpoint(uploadCheckpoint{AlbumPaths: paths}); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		q.inAlbum[path] = true
+	}
 	return nil
 }
 
@@ -166,17 +203,20 @@ func (q *uploadQueue) remove() error {
 
 func (m *UploadManager) finishSavedBatch(queue *uploadQueue, opts UploadOptions) {
 	if opts.AlbumName != "" || opts.AlbumAutoMode {
-		keys := make(map[string]string)
-		for path, key := range queue.completed {
-			if key != "" {
-				keys[path] = key
+		keys := queue.pendingAlbumUploads()
+		if len(keys) > 0 {
+			m.handleAlbumCreation(keys, opts.AlbumName, opts.AlbumAutoMode, func(paths []string) {
+				if err := queue.checkpointAlbum(paths); err != nil {
+					m.reporter.Warning(PreflightWarning{Code: "upload-queue", Message: fmt.Sprintf("Could not save album progress: %v", err)})
+					m.Cancel()
+				}
+			})
+			if len(queue.pendingAlbumUploads()) > 0 {
+				return
 			}
 		}
-		if len(keys) > 0 {
-			m.handleAlbumCreation(keys, opts.AlbumName, opts.AlbumAutoMode)
-		}
 	}
-	if !m.isCancelled() {
+	if !m.isCancelled() && len(queue.pending()) == 0 {
 		if err := queue.remove(); err != nil {
 			m.reporter.Warning(PreflightWarning{Code: "upload-queue", Message: fmt.Sprintf("Could not remove the completed queue: %v", err)})
 		}

@@ -321,10 +321,10 @@ func (m *UploadManager) uploadWork(workItems []UploadWorkItem, preflightWarnings
 		m.logger.Info("upload complete", "successful", len(successfulUploads),
 			"albumName", opts.AlbumName, "albumAutoMode", opts.AlbumAutoMode)
 
-		if queue != nil && !checkpointFailed && !m.isCancelled() && len(queue.pending()) == 0 {
+		if queue != nil && !checkpointFailed && !m.isCancelled() {
 			m.finishSavedBatch(queue, opts)
 		} else if queue == nil && len(successfulUploads) > 0 {
-			m.handleAlbumCreation(successfulUploads, opts.AlbumName, opts.AlbumAutoMode)
+			m.handleAlbumCreation(successfulUploads, opts.AlbumName, opts.AlbumAutoMode, nil)
 		}
 
 		<-bytesDone
@@ -379,7 +379,7 @@ func isSkippedPreflightWarning(code string) bool {
 }
 
 // handleAlbumCreation handles album creation based on config (manual name/key or AUTO mode)
-func (m *UploadManager) handleAlbumCreation(uploads map[string]string, albumName string, albumAutoMode bool) {
+func (m *UploadManager) handleAlbumCreation(uploads map[string]string, albumName string, albumAutoMode bool, checkpoint func([]string)) {
 	// Check if cancelled before starting album creation
 	if m.isCancelled() {
 		m.logger.Info("Upload cancelled, skipping album creation")
@@ -404,7 +404,7 @@ func (m *UploadManager) handleAlbumCreation(uploads map[string]string, albumName
 	// Check if AUTO mode is enabled
 	if albumAutoMode {
 		m.logger.Info("AUTO mode enabled, creating albums from directories")
-		m.createAlbumsFromDirectories(albumManager, uploads)
+		m.createAlbumsFromDirectories(albumManager, uploads, checkpoint)
 		return
 	}
 
@@ -417,7 +417,9 @@ func (m *UploadManager) handleAlbumCreation(uploads map[string]string, albumName
 	m.logger.Info(fmt.Sprintf("Creating album with name/key: '%s'", albumName))
 
 	mediaKeys := make([]string, 0, len(uploads))
-	for _, mediaKey := range uploads {
+	paths := make([]string, 0, len(uploads))
+	for path, mediaKey := range uploads {
+		paths = append(paths, path)
 		mediaKeys = append(mediaKeys, mediaKey)
 	}
 
@@ -433,25 +435,32 @@ func (m *UploadManager) handleAlbumCreation(uploads map[string]string, albumName
 		return
 	}
 	m.logger.Info(fmt.Sprintf("created album '%s' with %d items, album keys: %v", albumName, len(mediaKeys), albumKeys))
+	if checkpoint != nil {
+		checkpoint(paths)
+	}
 }
 
 // createAlbumsFromDirectories creates albums based on parent directory names (AUTO mode)
-func (m *UploadManager) createAlbumsFromDirectories(albumManager *AlbumManager, uploads map[string]string) {
+func (m *UploadManager) createAlbumsFromDirectories(albumManager *AlbumManager, uploads map[string]string, checkpoint func([]string)) {
 	// Group media keys by parent directory
-	mediaKeysByDir := make(map[string][]string)
+	pathsByDir := make(map[string][]string)
 
-	for filePath, mediaKey := range uploads {
+	for filePath := range uploads {
 		parentDir := filepath.Dir(filePath)
-		mediaKeysByDir[parentDir] = append(mediaKeysByDir[parentDir], mediaKey)
+		pathsByDir[parentDir] = append(pathsByDir[parentDir], filePath)
 	}
 
 	// Create an album for each directory
-	for dirPath, mediaKeys := range mediaKeysByDir {
+	for dirPath, paths := range pathsByDir {
 		albumName := filepath.Base(dirPath)
 		if albumName == "" || albumName == "." {
 			albumName = "Uploads"
 		}
 
+		mediaKeys := make([]string, 0, len(paths))
+		for _, path := range paths {
+			mediaKeys = append(mediaKeys, uploads[path])
+		}
 		albumKeys, err := albumManager.AddToAlbum(mediaKeys, albumName)
 		if err != nil {
 			m.logger.Error(fmt.Sprintf("failed to create album '%s': %v", albumName, err))
@@ -462,6 +471,9 @@ func (m *UploadManager) createAlbumsFromDirectories(albumManager *AlbumManager, 
 			continue
 		}
 		m.logger.Info(fmt.Sprintf("created album '%s' with %d items, album keys: %v", albumName, len(mediaKeys), albumKeys))
+		if checkpoint != nil {
+			checkpoint(paths)
+		}
 	}
 }
 

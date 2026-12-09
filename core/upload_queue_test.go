@@ -36,6 +36,9 @@ func TestUploadQueueResumesAfterPartialCheckpoint(t *testing.T) {
 	if err := queue.checkpoint(FileUploadResult{Path: sent, MediaKey: "already-sent"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := queue.checkpointAlbum([]string{sent}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := queue.file.WriteString(`{"Path":`); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +59,9 @@ func TestUploadQueueResumesAfterPartialCheckpoint(t *testing.T) {
 	if queue.completed[sent] != "already-sent" || queue.header.Options.Api.Account != opts.Api.Account {
 		t.Fatal("checkpoint or original account lost")
 	}
+	if len(queue.pendingAlbumUploads()) != 0 {
+		t.Fatal("an album group already confirmed on disk would be replayed")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -68,5 +74,8 @@ func TestUploadQueueResumesAfterPartialCheckpoint(t *testing.T) {
 	}
 	if len(queue.pending()) != 0 {
 		t.Fatal("completed queue retained work items")
+	}
+	if keys := queue.pendingAlbumUploads(); len(keys) != 1 || keys[pair.PhotoPath] != "live" {
+		t.Fatalf("unexpected media awaiting album placement: %v", keys)
 	}
 }
